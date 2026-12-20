@@ -1,4 +1,4 @@
-VISION CLICKER 0.2.8
+VISION CLICKER 0.2.9
 
 Chuc nang chinh:
 - Auto Click theo nhieu toa do, lap theo thu tu danh sach.
@@ -7,9 +7,9 @@ Chuc nang chinh:
 - Khong tu dong chay Auto Click khi mo lai phan mem.
 - Chuot that: di chuyen con tro va click bang PyAutoGUI (ho tro da man hinh & DPI Windows).
 - Click nen (thu nghiem): gui thong diep chuot Windows o che do Toan man hinh.
-- Tu dong kiem tra cap nhat tu GitHub Releases bang nut CAP NHAT (dong bo phien ban 0.2.8).
+- Tu dong kiem tra cap nhat tu GitHub Releases bang nut CAP NHAT (dong bo phien ban 0.2.9).
 
-Nang cap UNG DUNG DICH (0.2.8):
+Nang cap UNG DUNG DICH (0.2.9):
 - Danh sach cua so tich hop ngay trong giao dien chinh, quet tren luong nen (khong treo giao dien).
 - Tim kiem nhanh, phan biet cua so trung ten bang ten tien trinh, PID va HWND.
 - Ba che do hoat dong: Toan man hinh, Ung dung duoc chon, Theo doi cua so.

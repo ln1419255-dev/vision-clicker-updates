@@ -14,7 +14,7 @@ from datetime import datetime
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-APP_VERSION = "0.2.8"
+APP_VERSION = "0.2.9"
 APP_TITLE = "VISION CLICKER"
 UPDATE_ASSET_NAME = "VisionClicker_update.zip"
 UPDATE_CONFIG_FILE = "vision_clicker_update.json"
@@ -526,21 +526,57 @@ class WindowManager:
         controls.sort(key=lambda item: item[0])
         return controls[0][1]
 
-    def background_click(self, point, button):
+    def background_click(self, point, button, target_window=None, screen_xy=None):
         """Post standard Windows mouse messages without moving the physical cursor."""
-        ctypes, wintypes, user32, _kernel32, _POINT, RECT = self._load_win32()
-        hwnd = self.resolve_background_target(point.get("window"))
-        info = point["window"]
-        x, y = int(info["client_x"]), int(info["client_y"])
-        if "relative_x" in info and "relative_y" in info:
-            client_rect = RECT()
-            if user32.GetClientRect(hwnd, ctypes.byref(client_rect)):
-                width = max(1, int(client_rect.right - client_rect.left))
-                height = max(1, int(client_rect.bottom - client_rect.top))
-                x = min(width - 1, max(0, round(float(info["relative_x"]) * width)))
-                y = min(height - 1, max(0, round(float(info["relative_y"]) * height)))
+        ctypes, wintypes, user32, _kernel32, POINT, RECT = self._load_win32()
+        info = point.get("window") if isinstance(point.get("window"), dict) else None
+
+        if target_window and int(target_window.get("hwnd") or 0) > 0:
+            root_hwnd = wintypes.HWND(int(target_window["hwnd"]))
+            if not user32.IsWindow(root_hwnd):
+                raise RuntimeError("Cửa sổ đích đã đóng hoặc HWND không còn hợp lệ.")
+            # Prefer matching saved child control when available; fall back to root window.
+            hwnd = root_hwnd
+            if info and info.get("control_class") and info.get("class") and info.get("control_class") != info.get("class"):
+                try:
+                    hwnd = self.resolve_background_target(info)
+                except Exception:
+                    hwnd = root_hwnd
+            if screen_xy is not None:
+                pt = POINT(int(screen_xy[0]), int(screen_xy[1]))
+                if user32.ScreenToClient(hwnd, ctypes.byref(pt)):
+                    x, y = int(pt.x), int(pt.y)
+                else:
+                    raise RuntimeError("Không quy đổi được tọa độ màn hình sang cửa sổ đích.")
+            elif info and "relative_x" in info and "relative_y" in info:
+                client_rect = RECT()
+                if user32.GetClientRect(hwnd, ctypes.byref(client_rect)):
+                    width = max(1, int(client_rect.right - client_rect.left))
+                    height = max(1, int(client_rect.bottom - client_rect.top))
+                    x = min(width - 1, max(0, round(float(info["relative_x"]) * width)))
+                    y = min(height - 1, max(0, round(float(info["relative_y"]) * height)))
+                else:
+                    x, y = int(info.get("client_x", 0)), int(info.get("client_y", 0))
+            elif info:
+                x, y = int(info.get("client_x", 0)), int(info.get("client_y", 0))
+            else:
+                pt = POINT(int(point["x"]), int(point["y"]))
+                if not user32.ScreenToClient(hwnd, ctypes.byref(pt)):
+                    raise RuntimeError("Không quy đổi được tọa độ sang cửa sổ đích.")
+                x, y = int(pt.x), int(pt.y)
+        else:
+            hwnd = self.resolve_background_target(info)
+            x, y = int(info["client_x"]), int(info["client_y"])
+            if "relative_x" in info and "relative_y" in info:
+                client_rect = RECT()
+                if user32.GetClientRect(hwnd, ctypes.byref(client_rect)):
+                    width = max(1, int(client_rect.right - client_rect.left))
+                    height = max(1, int(client_rect.bottom - client_rect.top))
+                    x = min(width - 1, max(0, round(float(info["relative_x"]) * width)))
+                    y = min(height - 1, max(0, round(float(info["relative_y"]) * height)))
+
         if not (0 <= x <= 65535 and 0 <= y <= 65535):
-            raise RuntimeError("Tọa độ client vượt giới hạn của thông điệp chuột Windows.")
+            raise RuntimeError(f"Tọa độ client ({x}, {y}) nằm ngoài vùng nội dung cửa sổ đích.")
         lparam = (y << 16) | x
         if button == "left":
             down, up, flag = 0x0201, 0x0202, 0x0001  # WM_LBUTTONDOWN/UP, MK_LBUTTON
@@ -632,28 +668,29 @@ class TargetAppManager:
     def verify_live(self, require_foreground=True, paused=False):
         """Verify target window live status before any click or monitor tick."""
         if not self.target_window:
-            return {"can_click": False, "status_code": "unselected", "rect": None, "state": None}
+            return {"exists": False, "can_click": False, "status_code": "unselected", "rect": None, "state": None}
         try:
             state = self.window_manager.get_window_state(self.target_window)
         except Exception:
-            return {"can_click": False, "status_code": "error", "rect": None, "state": None}
+            return {"exists": False, "can_click": False, "status_code": "error", "rect": None, "state": None}
 
         if not state["exists"]:
             return {
+                "exists": False,
                 "can_click": False,
                 "status_code": state["status_code"],
                 "rect": None,
                 "state": state,
             }
         if state["hung"]:
-            return {"can_click": False, "status_code": "unresponsive", "rect": state["rect"], "state": state}
+            return {"exists": True, "can_click": False, "status_code": "unresponsive", "rect": state["rect"], "state": state}
         if state["minimized"]:
-            return {"can_click": False, "status_code": "minimized", "rect": state["rect"], "state": state}
+            return {"exists": True, "can_click": False, "status_code": "minimized", "rect": state["rect"], "state": state}
         if paused:
-            return {"can_click": False, "status_code": "paused", "rect": state["rect"], "state": state}
+            return {"exists": True, "can_click": False, "status_code": "paused", "rect": state["rect"], "state": state}
         if require_foreground and not state["foreground"]:
-            return {"can_click": False, "status_code": "unfocused", "rect": state["rect"], "state": state}
-        return {"can_click": True, "status_code": "active", "rect": state["rect"], "state": state}
+            return {"exists": True, "can_click": False, "status_code": "unfocused", "rect": state["rect"], "state": state}
+        return {"exists": True, "can_click": True, "status_code": "active", "rect": state["rect"], "state": state}
 
 
 # =============================================================================
@@ -1290,7 +1327,7 @@ class VisionClickerApp:
         tk.Label(
             btnrow,
             text="• Chuột thật: di chuyển con trỏ rồi click\n"
-                 "• Click nền: chỉ hỗ trợ chế độ Toàn màn hình cho điều khiển Windows thông thường",
+                 "• Click nền: gửi thông điệp tới cửa sổ đích mà không chiếm chuột (một số game có thể chặn)",
             bg="#182231", fg="#8b9bad", font=("Segoe UI", 8), justify="left", wraplength=330
         ).pack(anchor="w", pady=(5, 0))
 
@@ -1539,6 +1576,10 @@ class VisionClickerApp:
             mode = self.target_mode.get()
             if mode == TARGET_MODE_MONITOR and self.target_window:
                 info = self._update_target_status_live(quiet=True)
+                params = self.click_controller.active_params or {}
+                if params.get("mode") == "background":
+                    info = self.target_manager.verify_live(require_foreground=False, paused=self.click_controller.is_paused)
+                    self._set_target_status(info["status_code"])
                 if info and self.click_controller.is_running and not info["can_click"]:
                     self._pause_due_to_target(info["status_code"])
             elif mode == TARGET_MODE_SELECTED and self.target_window and not self.click_controller.is_running:
@@ -1854,13 +1895,17 @@ class VisionClickerApp:
             raise ValueError("Hãy chọn chế độ click hợp lệ.")
         mode = "background" if selected_click_mode == "Click nền (thử nghiệm)" else "foreground"
 
+        effective_require_fg = bool(self.require_foreground.get())
         if target_mode != TARGET_MODE_FULLSCREEN:
             if not self.target_window:
                 raise ValueError("Bạn chưa chọn ứng dụng đích. Hãy chọn cửa sổ trong mục ỨNG DỤNG ĐÍCH.")
             if mode == "background":
-                raise ValueError("Khi dùng ỨNG DỤNG ĐÍCH, hãy chọn 'Chuột thật' để đảm bảo kiểm soát đúng cửa sổ.")
+                if os.name != "nt":
+                    raise ValueError("Click nền chỉ hỗ trợ Windows 10/11.")
+                # Background clicking does not require the target window to stay in focus.
+                effective_require_fg = False
             info = self.target_manager.verify_live(require_foreground=False, paused=False)
-            if not info["exists"] or info["status_code"] in ("closed", "not_found"):
+            if not info.get("exists") or info["status_code"] in ("closed", "not_found"):
                 self._set_target_status(info["status_code"])
                 raise ValueError("Cửa sổ đích không còn tồn tại hoặc đã đóng. Hãy bấm LÀM MỚI và chọn lại.")
             if info["status_code"] == "unresponsive":
@@ -1894,11 +1939,11 @@ class VisionClickerApp:
             "mode": mode,
             "target_mode": target_mode,
             "coord_mode": coord_mode,
-            "require_foreground": bool(self.require_foreground.get()),
+            "require_foreground": effective_require_fg,
         }
 
     def start_clicking(self):
-        if pyautogui is None:
+        if pyautogui is None and self.click_mode.get() != "Click nền (thử nghiệm)":
             messagebox.showerror("Thiếu thư viện", "Chưa cài PyAutoGUI. Hãy chạy: pip install -r requirements.txt")
             return
         if self.click_controller.is_running:
@@ -1911,11 +1956,38 @@ class VisionClickerApp:
 
         self._save_config()
         self.counter_var.set("0 lần click")
+        if params["mode"] == "foreground" and params["target_mode"] != TARGET_MODE_FULLSCREEN and params["require_foreground"]:
+            info = self.target_manager.verify_live(require_foreground=True, paused=False)
+            if not info.get("can_click"):
+                self._begin_focus_countdown(params, 3)
+                return
+        self._launch_clicking(params)
+
+    def _begin_focus_countdown(self, params, seconds_left):
+        if self._closing:
+            return
+        if seconds_left <= 0:
+            self._launch_clicking(params)
+            return
+        app_name = self.target_manager.display_name()
+        self.status_var.set(f"CHUYỂN SANG ỨNG DỤNG ĐÍCH ({seconds_left}s)")
+        self.status_label.configure(fg="#f0b46d")
+        self.start_btn.configure(state="disabled")
+        self.stop_btn.configure(state="normal")
+        if seconds_left == 3:
+            self.add_log(f"Đếm ngược 3 giây: hãy chuyển sang cửa sổ {app_name} để bắt đầu click.")
+        self._countdown_id = self.root.after(1000, lambda: self._begin_focus_countdown(params, seconds_left - 1))
+
+    def _launch_clicking(self, params):
+        self._countdown_id = None
         self._set_click_state_ui("ĐANG CHẠY", "#8de1d0")
+        click_label = "Click nền" if params["mode"] == "background" else "Chuột thật"
         self.add_log(
-            f"Bắt đầu ({params['target_mode']} | {params['coord_mode']}) "
+            f"Bắt đầu {click_label} ({params['target_mode']} | {params['coord_mode']}) "
             f"qua {len(self.click_positions)} vị trí, mỗi {params['interval']:g}s."
         )
+        if params["mode"] == "background" and params["target_mode"] != TARGET_MODE_FULLSCREEN:
+            self.add_log("Lưu ý: Click nền gửi thông điệp Windows; nếu game không nhận click, hãy chuyển về Chuột thật.")
         self.click_controller.start(params, self._click_step)
 
     def _pause_due_to_target(self, status_code):
@@ -1949,7 +2021,12 @@ class VisionClickerApp:
             x, y = self.coord_manager.resolve_click_point(point, target_mode, coord_mode, rect)
 
             if params["mode"] == "background":
-                self.window_manager.background_click(point, params["button"])
+                self.window_manager.background_click(
+                    point,
+                    params["button"],
+                    target_window=self.target_window if target_mode != TARGET_MODE_FULLSCREEN else None,
+                    screen_xy=(x, y) if target_mode != TARGET_MODE_FULLSCREEN else None,
+                )
             else:
                 pyautogui.click(x=x, y=y, button=params["button"])
 
@@ -2000,7 +2077,17 @@ class VisionClickerApp:
             self.add_log("Tiếp tục Auto Click.")
             self.click_controller.resume(self._click_step)
 
+    def _cancel_countdown(self):
+        cid = getattr(self, "_countdown_id", None)
+        if cid is not None:
+            try:
+                self.root.after_cancel(cid)
+            except tk.TclError:
+                pass
+            self._countdown_id = None
+
     def emergency_stop(self):
+        self._cancel_countdown()
         was_active = self.click_controller.stop()
         self._set_click_state_ui("ĐÃ DỪNG KHẨN CẤP", "#f08c7d")
         if self.target_window:
@@ -2009,6 +2096,7 @@ class VisionClickerApp:
             self.add_log("⛔ ĐÃ DỪNG KHẨN CẤP toàn bộ vòng lặp Auto Click.")
 
     def stop_clicking(self, completed=False):
+        self._cancel_countdown()
         was_active = self.click_controller.stop()
         self._set_click_state_ui(
             "HOÀN TẤT" if completed else "ĐÃ DỪNG",
