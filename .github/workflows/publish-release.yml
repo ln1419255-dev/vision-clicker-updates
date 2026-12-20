@@ -1,0 +1,48 @@
+name: Publish Vision Clicker update
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "VisionClicker_update.zip"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate version
+        id: version
+        shell: bash
+        run: |
+          VERSION="$(tr -d '\r\n' < version.txt)"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "version.txt must contain X.Y.Z"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release and attach update ZIP
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Increase version.txt before publishing another package."
+            exit 0
+          fi
+          test -s VisionClicker_update.zip
+          gh release create "$TAG" VisionClicker_update.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Vision Clicker $VERSION" \
+            --notes "Vision Clicker $VERSION. Update package attached."
