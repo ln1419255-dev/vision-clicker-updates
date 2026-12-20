@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+vision_clicker_config.json
+vision_clicker_update.json
+update_error.log
+VisionClicker_update_download.zip
